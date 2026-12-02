@@ -70,7 +70,7 @@ def run_import(nt_auth_token: str, auth_token: str, team_id: str) -> Exception |
     return run_safely(
         lambda: _import_data(
             NozbeImport(nt_auth_token, team_id, IMPORT_NAME, with_single_tasks=True),
-            TodoistAPI(auth_token, client=httpx.Client(transport=RetryTransport())),
+            TodoistAPI(auth_token, client=httpx.Client(transport=RetryTransport(retries=3))),
             auth_token,
         ),
         nt_auth_token=nt_auth_token,
