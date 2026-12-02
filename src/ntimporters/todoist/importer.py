@@ -2,7 +2,6 @@
 
 import itertools
 import time
-from collections import defaultdict
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -12,6 +11,7 @@ from pathlib import Path
 import httpx
 import requests
 from dataclass_wizard.errors import JSONWizardError
+from more_itertools import iterate, map_reduce
 from todoist_api_python.api import TodoistAPI
 from todoist_api_python.models import Attachment, Comment, Due, Project, Task
 
@@ -29,6 +29,7 @@ IMPORT_NAME = "Imported from Todoist"
 API_URL = "https://api.todoist.com/api/v1"
 RETRIES = 10
 MAX_WAIT = 300  # s; worst case ~50 min/request
+PRIORITY_COLORS = ("red", "orange", "blue")  # P1..P3; API priority = 5 - P
 
 
 class RetryTransport(httpx.HTTPTransport):
@@ -112,10 +113,11 @@ def _comments(token: str) -> dict[str, list[Comment] | None] | None:
         )
         response.raise_for_status()
         sync = response.json()
-        comments = defaultdict(list)
-        for note in sync.get("notes") or []:
-            if not note.get("is_deleted"):
-                comments[note.get("item_id")].append(Comment.from_dict(note))
+        comments = map_reduce(
+            (note for note in sync.get("notes") or [] if not note.get("is_deleted")),
+            lambda note: note.get("item_id"),
+            Comment.from_dict,
+        )
     except (requests.RequestException, JSONWizardError, ValueError, TypeError, KeyError) as exc:
         log.warning("Todoist comments sync failed, fetching per task: %s", exc)
         return None
@@ -135,8 +137,25 @@ def _import_project(ctx: Ctx, project: Project):
     if not nt_project_id:
         return
     assignees = _assignees(ctx, project)
-    for task in unpack(ctx.todoist.get_tasks(project_id=project.id)):
-        _import_task(ctx, task, nt_project_id, sections, assignees)
+    for position, (depth, task) in enumerate(
+        _tree(unpack(ctx.todoist.get_tasks(project_id=project.id))), 1
+    ):
+        _import_task(ctx, task, nt_project_id, sections, assignees, position, depth)
+
+
+def _tree(tasks: list[Task]) -> list[tuple[int, Task]]:
+    """(depth, task), depth-first by order; parent not listed: root"""
+    by_id = {task.id: task for task in tasks}
+    return [
+        (len(path) - 1, path[0])
+        for path in sorted(
+            (
+                [*itertools.takewhile(bool, iterate(lambda elt: by_id.get(elt.parent_id), task))]
+                for task in tasks
+            ),
+            key=lambda path: [(elt.order, elt.id) for elt in reversed(path)],
+        )
+    ]
 
 
 def _assignees(ctx: Ctx, project: Project) -> dict[str, str]:
@@ -157,13 +176,21 @@ def parse_due(due: Due | None, time_zone: str) -> date | datetime | None:
     return None
 
 
-def _import_task(ctx: Ctx, task: Task, nt_project_id: str, sections: dict, assignees: dict):
-    """task, comments, tags, recurrence"""
+def _import_task(
+    ctx: Ctx,
+    task: Task,
+    nt_project_id: str,
+    sections: dict,
+    assignees: dict,
+    position: int,
+    depth: int,
+):
+    """task, comments, tags, recurrence; subtask name: '⤷ ' per depth"""
     nt_task_id, is_new = ctx.nz.task(
         nt_project_id,
-        task.content,
+        "⤷ " * depth + task.content,
         section_id=sections.get(task.section_id),
-        position=task.order or 1,
+        position=position,
         due=parse_due(task.due, ctx.time_zone),
         responsible_id=assignees.get(task.assignee_id),
         assigned=bool(task.assignee_id),
@@ -176,7 +203,15 @@ def _import_task(ctx: Ctx, task: Task, nt_project_id: str, sections: dict, assig
     if not nt_task_id:
         return
     _import_comments(ctx, nt_task_id, task)
-    ctx.nz.assign_tags(nt_task_id, map(ctx.tags.get, task.labels or []), is_new)
+    p = 5 - task.priority
+    ctx.nz.assign_tags(
+        nt_task_id,
+        [
+            *map(ctx.tags.get, task.labels or []),
+            *(ctx.nz.tags([(f"P{p}", PRIORITY_COLORS[p - 1])]) if p <= 3 else {}).values(),
+        ],
+        is_new,
+    )
 
 
 def _import_comments(ctx: Ctx, nt_task_id: str, task: Task):
@@ -200,9 +235,12 @@ def _file(ctx: Ctx, attachment: Attachment | None) -> File | None:
     """(url, name, headers); token only to *.todoist.com"""
     if not (attachment and attachment.file_url):
         return None
+    name = Path(attachment.file_name or attachment.title or "attachment").name
+    if "." not in name and attachment.resource_type == "audio":
+        name += ".webm"  # voice note "blob": WebM, though typed audio/wav
     return (
         attachment.file_url,
-        Path(attachment.file_name or attachment.title or "attachment").name,
+        name,
         {"Authorization": f"Bearer {ctx.todoist_token}"}
         if on_host(attachment.file_url, "todoist.com")
         else None,

@@ -2,6 +2,8 @@
 
 import re
 
+from more_itertools import unique_everseen
+
 FREQS = {
     "DAILY": "day days daily dzień dzien dni dnia codziennie morning afternoon evening night rano wieczorem",
     "WEEKLY": "week weeks weekly tydzień tydzien tygodnie tygodni tygodnia tygodniowo",
@@ -40,14 +42,17 @@ QUARTER = {"quarter", "quarterly", "kwartał", "kwartal", "kwartalnie"}
 DAY = {word: day for day, words in DAYS.items() for word in words.split()}
 INTERVAL = {"other": 2, "drugi": 2, "drugą": 2, "drugie": 2, "trzeci": 3, "trzecią": 3}
 POS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4}
+POS |= {str(n): n for n in range(1, 5)}  # "co 3 piątek": 3rd friday
 POS |= {"last": -1, "ostatni": -1, "ostatnią": -1, "ostatnia": -1, "ostatniego": -1}
 WORKDAYS = {"weekday", "weekdays", "workday", "workdays", "dzień roboczy", "dni robocze"}
 FILLER = {"every", "each", "co", "każdy", "każdego", "każdą", "każda", "każde", "w", "we"}
 FILLER |= {"and", "i", "oraz", "a", "on", "the"}
 
-END = re.compile(r"\s(?:until|ending|for|do|przez)\s")
-TAIL = re.compile(r"\s(?:at|@|o|starting|from|until|ending|for|od|do|przez)\s.*$")
-UNTIL = re.compile(r"\s(?:until|ending|do)\s(\d{4})-(\d{2})-(\d{2})\b")
+UNTIL_WORDS = "until|ending|do|koniec"
+END_WORDS = f"{UNTIL_WORDS}|for|przez"
+END = re.compile(rf"\s(?:{END_WORDS})\s")
+TAIL = re.compile(rf"\s(?:at|@|o|starting|from|od|{END_WORDS})\s.*$")
+UNTIL = re.compile(rf"\s(?:{UNTIL_WORDS})\s(\d{{4}})-(\d{{2}})-(\d{{2}})\b")
 NOISE = re.compile(
     r"\b\d{1,2}(?::\d{2})?\s?(?:am|pm)\b|\b\d{1,2}:\d{2}\b|\bof (?:the )?month\b|\bmiesiąca\b"
 )
@@ -75,7 +80,7 @@ def _rule(text: str | None) -> str | None:
     # number = interval only before unit word: "27 jan", "1, 15" are dates
     if len(tokens) > 1 and (
         n := int(tokens[0])
-        if tokens[0].isdigit() and (tokens[1] in FREQ or tokens[1] in QUARTER)
+        if tokens[0].isdigit() and (tokens[1] in FREQ or tokens[1] in QUARTER | WORKDAYS)
         else INTERVAL.get(tokens[0])
     ):
         interval, tokens = n, tokens[1:]
@@ -90,12 +95,14 @@ def _rule(text: str | None) -> str | None:
     unit = FREQ.get(tokens[0]) if len(tokens) > 1 else None
     if unit in ("WEEKLY", "MONTHLY"):
         tokens = tokens[1:]
-    if phrase in WORKDAYS:
-        return f"FREQ=WEEKLY{every};BYDAY=MO,TU,WE,TH,FR"
+    if phrase in WORKDAYS:  # every N-th workday: RRULE only for N = 1, 5k
+        if interval == 1:
+            return "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"
+        return None if interval % 5 else f"FREQ=WEEKLY;INTERVAL={interval // 5}"
     if phrase == "weekend":
         return f"FREQ=WEEKLY{every};BYDAY=SA,SU"
     if unit in (None, "WEEKLY") and tokens and all(t in DAY for t in tokens):
-        return f"FREQ=WEEKLY{every};BYDAY={','.join(dict.fromkeys(DAY.get(t) for t in tokens))}"
+        return f"FREQ=WEEKLY{every};BYDAY={','.join(unique_everseen(map(DAY.get, tokens)))}"
     if unit in (None, "MONTHLY") and tokens and all(days := list(map(DAY_OF_MONTH.get, tokens))):
         return f"FREQ=MONTHLY{every};BYMONTHDAY={','.join(map(str, days))}"
     if interval > 1 or unit:

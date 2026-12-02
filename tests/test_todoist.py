@@ -46,12 +46,17 @@ def test_parse_due_empty():
         ("every 3 months", "FREQ=MONTHLY;INTERVAL=3"),
         ("every last day of the month", "FREQ=MONTHLY;BYMONTHDAY=-1"),
         ("every 3rd friday", "FREQ=MONTHLY;BYDAY=FR;BYSETPOS=3"),
+        ("co 3 piątek", "FREQ=MONTHLY;BYDAY=FR;BYSETPOS=3"),
         ("every year", "FREQ=YEARLY"),
         ("every 3 days ending 2029-01-19", "FREQ=DAILY;INTERVAL=3;UNTIL=20290119"),
+        ("co tydzień o 12:45 koniec 2027-03-02", "FREQ=WEEKLY;UNTIL=20270302"),
         ("codziennie o 8:00", "FREQ=DAILY"),
         ("co 2 tygodnie", "FREQ=WEEKLY;INTERVAL=2"),
         ("w każdą środę", "FREQ=WEEKLY;BYDAY=WE"),
         ("w dni robocze", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR"),
+        ("co 3 dni robocze", None),
+        ("every 14 weekdays", None),
+        ("every 10 weekdays", "FREQ=WEEKLY;INTERVAL=2"),
         ("every 2 weeks on monday", "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO"),
         ("every month on the 5th", "FREQ=MONTHLY;BYMONTHDAY=5"),
         ("every quarter", "FREQ=MONTHLY;INTERVAL=3"),
@@ -163,3 +168,36 @@ def test_comment_bodies_as_earlier_imports():
         ("https://x.io/page", None),
         ("https://x.io/page",),
     ]
+
+
+def test_tree_subtasks_under_parent():
+    tasks = [
+        NS(id="b", parent_id=None, order=2),
+        NS(id="b1", parent_id="b", order=1),
+        NS(id="a", parent_id=None, order=1),
+        NS(id="b2", parent_id="b", order=2),
+        NS(id="b11", parent_id="b1", order=1),
+        NS(id="x", parent_id="gone", order=3),
+    ]
+    assert [(depth, task.id) for depth, task in importer._tree(tasks)] == [
+        (0, "a"),
+        (0, "b"),
+        (1, "b1"),
+        (2, "b11"),
+        (1, "b2"),
+        (0, "x"),
+    ]
+
+
+@pytest.mark.parametrize("priority, tags", [(4, ["home", "P1"]), (1, ["home"])])
+def test_priority_tag_and_subtask_prefix(priority, tags):
+    ctx = MagicMock(tags={"home": "home"})
+    ctx.nz.task.return_value = ("nt", True)
+    ctx.nz.tags.side_effect = lambda labels: {name: name for name, _ in labels}
+    task = NS(
+        content="c", section_id=None, due=None, assignee_id=None, labels=["home"], priority=priority
+    )
+    with patch.object(importer, "_import_comments"):
+        importer._import_task(ctx, task, "p", {}, {}, 1, 1)
+    assert ctx.nz.task.call_args.args[1] == "⤷ c"
+    assert ctx.nz.assign_tags.call_args.args == ("nt", tags, True)
