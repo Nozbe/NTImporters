@@ -42,7 +42,6 @@ QUARTER = {"quarter", "quarterly", "kwartał", "kwartal", "kwartalnie"}
 DAY = {word: day for day, words in DAYS.items() for word in words.split()}
 INTERVAL = {"other": 2, "drugi": 2, "drugą": 2, "drugie": 2, "trzeci": 3, "trzecią": 3}
 POS = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4}
-POS |= {str(n): n for n in range(1, 5)}  # "co 3 piątek": 3rd friday
 POS |= {"last": -1, "ostatni": -1, "ostatnią": -1, "ostatnia": -1, "ostatniego": -1}
 WORKDAYS = {"weekday", "weekdays", "workday", "workdays", "dzień roboczy", "dni robocze"}
 FILLER = {"every", "each", "co", "każdy", "każdego", "każdą", "każda", "każde", "w", "we"}
@@ -77,10 +76,12 @@ def _rule(text: str | None) -> str | None:
     text = TAIL.sub("", f" {(text or '').lower()} ")
     tokens = [t for t in re.split(r"[\s,]+", NOISE.sub(" ", text)) if t and t not in FILLER]
     interval = 1
-    # number = interval only before unit word: "27 jan", "1, 15" are dates
+    # number = interval only before unit word: "27 jan", "1, 15" are dates;
+    # or weekday after "co": "co 3 piątek" = "co trzeci piątek"
+    units = FREQ.keys() | QUARTER | WORKDAYS | (DAY.keys() if text.split()[:1] == ["co"] else set())
     if len(tokens) > 1 and (
         n := int(tokens[0])
-        if tokens[0].isdigit() and (tokens[1] in FREQ or tokens[1] in QUARTER | WORKDAYS)
+        if tokens[0].isdigit() and tokens[1] in units
         else INTERVAL.get(tokens[0])
     ):
         interval, tokens = n, tokens[1:]
