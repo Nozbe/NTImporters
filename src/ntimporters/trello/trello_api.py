@@ -1,7 +1,8 @@
 """Trello REST client"""
 
 import itertools
-from collections import defaultdict
+
+from more_itertools import map_reduce
 
 from ntimporters.utils import ImportException, checklist, dig, log, session
 
@@ -67,15 +68,16 @@ class TrelloClient:
 
     def tasks(self, board_id: str) -> dict[str, list[dict]]:
         """list id -> open cards by pos (archived lists too), + checklists, attachments"""
-        lists = defaultdict(list)
-        for card in sorted(
-            self._req(
-                f"boards/{board_id}/cards/open?fields={CARD_FIELDS}&checklists=all&attachments=true"
+        return map_reduce(
+            sorted(
+                self._req(
+                    f"boards/{board_id}/cards/open?fields={CARD_FIELDS}"
+                    "&checklists=all&attachments=true"
+                ),
+                key=lambda card: card.get("pos") or 0,
             ),
-            key=lambda card: card.get("pos") or 0,
-        ):
-            lists[card.get("idList")].append(card)
-        return lists
+            lambda card: card.get("idList"),
+        )
 
     def comments(self, board_id: str) -> dict[str, list[str]]:
         """card id -> comment texts, oldest first"""
@@ -87,10 +89,11 @@ class TrelloClient:
             if len(page) < ACTIONS_LIMIT:
                 break
             before = f"&before={page[-1].get('id')}"  # newest first
-        cards = defaultdict(list)
-        for action in sorted(actions, key=lambda elt: elt.get("date") or ""):
-            cards[dig(action, "data.card.id")].append(dig(action, "data.text"))
-        return cards
+        return map_reduce(
+            sorted(actions, key=lambda elt: elt.get("date") or ""),
+            lambda elt: dig(elt, "data.card.id"),
+            lambda elt: dig(elt, "data.text"),
+        )
 
 
 def checklists(card: dict) -> list[str]:

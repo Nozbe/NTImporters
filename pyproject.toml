@@ -12,6 +12,7 @@ dependencies = [
     "httpx>=0.28",
     "markdownify>=1.2",
     "more-itertools>=10",
+    "nanoid>=2.0.0",
     "pydantic>=2",
     "python-dateutil>=2.5.3",
     "requests",

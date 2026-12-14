@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
+from nanoid import generate
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -107,7 +108,7 @@ def dig(data, path: str, default=None):
 
 def id16():
     """random 16 chars [A-Za-z0-9]"""
-    return "".join(random.choices(string.ascii_letters + string.digits, k=16))
+    return generate(string.ascii_letters + string.digits, 16)
 
 
 class ImportException(Exception):

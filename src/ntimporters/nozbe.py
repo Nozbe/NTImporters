@@ -510,7 +510,7 @@ class NozbeImport:
         body = body or "…"
         if comment_id := first_true(
             exists("comments", text, self.imported, task_id)
-            for text in dict.fromkeys((body, *former))
+            for text in unique_everseen((body, *former))
         ):
             if file and not self._has_attachment(comment_id):
                 self._upload(comment_id, *file)
